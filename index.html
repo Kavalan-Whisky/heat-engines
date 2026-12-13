@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>熱機實驗室 — 卡諾與史特林循環 PV 圖</title>
+<style>
+:root{--bg:#101418;--card:#1a2129;--ink:#e8eef4;--mut:#9fb0c0;--acc:#ffb347;--acc2:#4fc3f7;--bad:#ff7a7a;--good:#7ee08a}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC","PingFang TC",sans-serif;background:var(--bg);color:var(--ink);line-height:1.55}
+header{padding:20px 16px 4px;max-width:1060px;margin:auto}
+h1{font-size:1.5rem;margin:0 0 4px}
+.sub{color:var(--mut);margin:0;font-size:.95rem}
+main{max-width:1060px;margin:auto;padding:12px 16px 24px;display:grid;gap:14px}
+.card{background:var(--card);border:1px solid #2a3542;border-radius:12px;padding:14px}
+.grid{display:grid;gap:14px}
+@media(min-width:820px){.grid{grid-template-columns:1.5fr 1fr}}
+canvas{width:100%;height:auto;display:block;background:#0b0f13;border-radius:8px}
+label{display:block;font-size:.9rem;margin:10px 0 2px}
+label .val{color:var(--acc);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc)}
+select,button{background:#242f3b;color:var(--ink);border:1px solid #3a4757;border-radius:8px;padding:8px 12px;font-size:.95rem}
+button{cursor:pointer}
+button[aria-pressed=true]{background:var(--acc);color:#1a1206;border-color:var(--acc);font-weight:700}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.95rem}
+td,th{padding:5px 6px;border-bottom:1px solid #2a3542;text-align:left}
+td:last-child,th:last-child{text-align:right}
+.big{font-size:1.25rem;font-weight:700;color:var(--acc)}
+.note{color:var(--mut);font-size:.88rem}
+footer{max-width:1060px;margin:auto;padding:0 16px 28px;color:var(--mut);font-size:.85rem}
+.legname{font-weight:700;color:var(--acc2)}
+</style>
+</head>
+<body>
+<header>
+<h1>🔥 熱機實驗室：卡諾與史特林循環</h1>
+<p class="sub">理想氣體的 PV 圖即時計算：等溫／絕熱／等容過程由理想氣體方程式逐點求出，活塞位置與循環點同步動畫。功 = PV 曲線圍成的面積（數值積分 ∮P dV）。</p>
+</header>
+<main>
+<section class="card">
+<div class="row" role="group" aria-label="選擇引擎">
+<button id="btnCarnot" aria-pressed="true">卡諾引擎 Carnot</button>
+<button id="btnStirling" aria-pressed="false">史特林引擎 Stirling</button>
+<button id="btnPlay" aria-pressed="true">⏸ 暫停</button>
+</div>
+<div class="grid" style="margin-top:12px">
+<div>
+<canvas id="pv" width="640" height="440" aria-label="PV 圖：壓力對體積的循環曲線"></canvas>
+<p class="note">目前過程：<span class="legname" id="legName">—</span>　<span id="stateNow"></span></p>
+</div>
+<div>
+<canvas id="piston" width="360" height="440" aria-label="活塞汽缸動畫"></canvas>
+<p class="note">活塞高度 ∝ 氣體體積；顏色由溫度決定（藍＝冷、紅＝熱）。</p>
+</div>
+</div>
+</section>
+
+<section class="card">
+<h2 style="margin-top:0;font-size:1.1rem">參數</h2>
+<label for="th">高溫熱源 T<sub>h</sub>：<span class="val" id="thVal"></span></label>
+<input type="range" id="th" min="400" max="1200" step="10" value="800">
+<label for="tc">低溫熱源 T<sub>c</sub>：<span class="val" id="tcVal"></span></label>
+<input type="range" id="tc" min="200" max="700" step="10" value="300">
+<label for="ratio">壓縮比 r = V<sub>max</sub>/V<sub>min</sub>（等溫段）：<span class="val" id="ratioVal"></span></label>
+<input type="range" id="ratio" min="1.2" max="4" step="0.1" value="2">
+<label for="moles">氣體莫耳數 n：<span class="val" id="molesVal"></span></label>
+<input type="range" id="moles" min="0.1" max="5" step="0.1" value="1">
+<label for="regen">史特林回熱器效率 ε（0＝無回熱，1＝完美回熱）：<span class="val" id="regenVal"></span></label>
+<input type="range" id="regen" min="0" max="1" step="0.05" value="0">
+<label for="speed">動畫速度：<span class="val" id="speedVal"></span></label>
+<input type="range" id="speed" min="0.2" max="3" step="0.1" value="1">
+<p class="note">模型假設（近似）：理想氣體、雙原子氣體 γ = C<sub>p</sub>/C<sub>v</sub> = 1.4、C<sub>v</sub> = 2.5R 為常數、過程可逆準靜態、無摩擦與熱漏。真實引擎效率必低於此。</p>
+</section>
+
+<section class="card">
+<h2 style="margin-top:0;font-size:1.1rem">每循環能量帳（數值積分）</h2>
+<table>
+<tr><td>淨功 W = ∮P dV（圍成面積）</td><td class="big" id="workOut">—</td></tr>
+<tr><td>吸熱 Q<sub>h</sub></td><td id="qhOut">—</td></tr>
+<tr><td>放熱 Q<sub>c</sub></td><td id="qcOut">—</td></tr>
+<tr><td>效率 η = W / Q<sub>h</sub></td><td class="big" id="effOut">—</td></tr>
+<tr><td>卡諾上限 η<sub>Carnot</sub> = 1 − T<sub>c</sub>/T<sub>h</sub></td><td id="carnotOut">—</td></tr>
+<tr><td>解析功（對照）nR(T<sub>h</sub>−T<sub>c</sub>) ln r</td><td id="workAnaOut">—</td></tr>
+</table>
+<p class="note" id="effNote"></p>
+<h3 style="font-size:1rem">四個狀態點</h3>
+<table><thead><tr><th>狀態</th><th>T (K)</th><th>V (L)</th><th>P (kPa)</th></tr></thead>
+<tbody id="stateBody"></tbody></table>
+</section>
+</main>
+<footer>
+<p>免責聲明：本頁為教育用途的理想化模擬。所有數值基於理想氣體、常數熱容與可逆過程等近似假設（已於頁面標示），不代表任何真實引擎的性能，亦不構成工程設計建議。</p>
+</footer>
+<script>
+(function(){
+'use strict';
+var R=8.314462618, GAMMA=1.4, CV=R/(GAMMA-1), VMIN=0.005; // VMIN = 5 L in m^3
+
+function clampParams(p){
+  var th=Math.min(1200,Math.max(400,+p.th||800));
+  var tc=Math.min(th-50,Math.max(200,+p.tc||300));
+  return {th:th,tc:tc,ratio:Math.min(4,Math.max(1.2,+p.ratio||2)),
+          moles:Math.min(5,Math.max(0.1,+p.moles||1)),
+          regen:Math.min(1,Math.max(0,p.regen==null?0:+p.regen))};
+}
+function pressure(n,T,V){return n*R*T/V;}
+
+// Build one cycle. legs: array of {name, pts:[{V,P,T}]} each leg sampled,
+// last point of cycle == first point (closed).
+function buildCycle(engine,raw){
+  var p=clampParams(raw), n=p.moles, Th=p.th, Tc=p.tc, r=p.ratio;
+  var N=160, legs=[], states=[];
+  function iso(T,Va,Vb,name){var pts=[];for(var i=0;i<=N;i++){var V=Va+(Vb-Va)*i/N;pts.push({V:V,P:pressure(n,T,V),T:T});}legs.push({name:name,pts:pts});}
+  function adi(Ta,Va,Vb,name){var pts=[];for(var i=0;i<=N;i++){var V=Va+(Vb-Va)*i/N;var T=Ta*Math.pow(Va/V,GAMMA-1);pts.push({V:V,P:pressure(n,T,V),T:T});}legs.push({name:name,pts:pts});}
+  function isochoric(V,Ta,Tb,name){var pts=[];for(var i=0;i<=N;i++){var T=Ta+(Tb-Ta)*i/N;pts.push({V:V,P:pressure(n,T,V),T:T});}legs.push({name:name,pts:pts});}
+  var qHot,qCold;
+  if(engine==='carnot'){
+    var V1=VMIN, V2=r*V1;
+    var V3=V2*Math.pow(Th/Tc,1/(GAMMA-1));
+    var V4=V3/r;
+    iso(Th,V1,V2,'等溫膨脹（吸熱）');
+    adi(Th,V2,V3,'絕熱膨脹');
+    iso(Tc,V3,V4,'等溫壓縮（放熱）');
+    adi(Tc,V4,V1,'絕熱壓縮');
+    states=[{T:Th,V:V1},{T:Th,V:V2},{T:Tc,V:V3},{T:Tc,V:V4}];
+    qHot=n*R*Th*Math.log(r); qCold=n*R*Tc*Math.log(r);
+  }else{
+    var Va=VMIN, Vb=r*Va;
+    isochoric(Va,Tc,Th,'等容加熱');
+    iso(Th,Va,Vb,'等溫膨脹（吸熱）');
+    isochoric(Vb,Th,Tc,'等容冷卻');
+    iso(Tc,Vb,Va,'等溫壓縮（放熱）');
+    states=[{T:Tc,V:Va},{T:Th,V:Va},{T:Th,V:Vb},{T:Tc,V:Vb}];
+    // Without regenerator the isochoric heating heat must come from the hot
+    // source; a regenerator of effectiveness eps recovers eps of it.
+    qHot=n*R*Th*Math.log(r)+(1-p.regen)*n*CV*(Th-Tc);
+    qCold=n*R*Tc*Math.log(r)+(1-p.regen)*n*CV*(Th-Tc);
+  }
+  states.forEach(function(s){s.P=pressure(n,s.T,s.V);});
+  // Flatten points (drop duplicate joint points except final closure point)
+  var points=[];
+  legs.forEach(function(leg,li){
+    leg.pts.forEach(function(pt,i){ if(li>0&&i===0)return; points.push(pt); });
+  });
+  // Numerical work: trapezoidal integral of P dV around the closed loop
+  var work=0;
+  for(var i=0;i<points.length-1;i++){
+    work+=0.5*(points[i].P+points[i+1].P)*(points[i+1].V-points[i].V);
+  }
+  var workAnalytic=n*R*(Th-Tc)*Math.log(r);
+  return {engine:engine,params:p,legs:legs,points:points,states:states,
+          work:work,workAnalytic:workAnalytic,qHot:qHot,qCold:qCold,
+          efficiency:work/qHot,carnotEff:1-Tc/Th};
+}
+
+// Point at cycle phase t in [0,1): four legs take equal time.
+function pointAt(engine,raw,t){
+  var cyc=buildCycle(engine,raw);
+  t=((t%1)+1)%1;
+  var legIdx=Math.min(3,Math.floor(t*4)), frac=t*4-legIdx;
+  var pts=cyc.legs[legIdx].pts, pos=frac*(pts.length-1);
+  var i=Math.min(pts.length-2,Math.floor(pos)), f=pos-i;
+  var a=pts[i],b=pts[i+1];
+  return {V:a.V+(b.V-a.V)*f,P:a.P+(b.P-a.P)*f,T:a.T+(b.T-a.T)*f,
+          leg:legIdx,legName:cyc.legs[legIdx].name};
+}
+
+// ---- UI ----
+var state={engine:'carnot',th:800,tc:300,ratio:2,moles:1,regen:0,speed:1,playing:true,phase:0,cycle:null};
+function $(id){return document.getElementById(id);}
+var pv=$('pv'),pis=$('piston');
+var pvCtx=pv&&pv.getContext?pv.getContext('2d'):null;
+var pisCtx=pis&&pis.getContext?pis.getContext('2d'):null;
+
+function fmt(x,d){return x.toLocaleString('en-US',{maximumFractionDigits:d==null?0:d,minimumFractionDigits:d==null?0:d});}
+
+function refresh(){
+  state.cycle=buildCycle(state.engine,state);
+  var c=state.cycle,p=c.params;
+  $('thVal').textContent=p.th+' K'; $('tcVal').textContent=p.tc+' K';
+  $('ratioVal').textContent=p.ratio.toFixed(1)+'×';
+  $('molesVal').textContent=p.moles.toFixed(1)+' mol';
+  $('regenVal').textContent=Math.round(p.regen*100)+'%';
+  $('speedVal').textContent=state.speed.toFixed(1)+'×';
+  $('workOut').textContent=fmt(c.work)+' J';
+  $('qhOut').textContent=fmt(c.qHot)+' J';
+  $('qcOut').textContent=fmt(c.qCold)+' J';
+  $('effOut').textContent=(c.efficiency*100).toFixed(1)+'%';
+  $('carnotOut').textContent=(c.carnotEff*100).toFixed(1)+'%';
+  $('workAnaOut').textContent=fmt(c.workAnalytic)+' J';
+  $('effNote').textContent = state.engine==='carnot'
+    ? '卡諾循環效率恰等於卡諾上限 1 − Tc/Th，與壓縮比和莫耳數無關（理想可逆極限，近似模型）。'
+    : (p.regen>=1 ? '完美回熱（ε=100%）時史特林效率等於卡諾上限；實務上回熱器不可能完美。'
+      : '史特林無（或部分）回熱時，等容加熱的熱量須由高溫源供應，效率低於卡諾上限；提高回熱器效率 ε 可逼近上限。');
+  $('stateBody').innerHTML=c.states.map(function(s,i){
+    return '<tr><td>'+(i+1)+'</td><td>'+fmt(s.T)+'</td><td>'+fmt(s.V*1000,1)+'</td><td>'+fmt(s.P/1000)+'</td></tr>';
+  }).join('');
+  draw();
+}
+
+function tempColor(T,th,tc){
+  var f=Math.min(1,Math.max(0,(T-tc)/Math.max(1,th-tc)));
+  var rC=Math.round(70+185*f), bC=Math.round(220-160*f);
+  return 'rgb('+rC+',90,'+bC+')';
+}
+
+function draw(){
+  var c=state.cycle; if(!c)return;
+  var pt=pointAt(state.engine,state,state.phase);
+  $('legName').textContent=pt.legName;
+  $('stateNow').textContent='T='+fmt(pt.T)+' K，V='+fmt(pt.V*1000,1)+' L，P='+fmt(pt.P/1000)+' kPa';
+  var pts=c.points,p=c.params;
+  var vMax=0,pMax=0; pts.forEach(function(q){vMax=Math.max(vMax,q.V);pMax=Math.max(pMax,q.P);});
+  vMax*=1.12; pMax*=1.12;
+  if(pvCtx){
+    var W=pv.width,H=pv.height,L=64,B=44,Tp=16,Rm=16;
+    var X=function(V){return L+(W-L-Rm)*V/vMax;}, Y=function(P){return H-B-(H-B-Tp)*P/pMax;};
+    pvCtx.clearRect(0,0,W,H);
+    pvCtx.strokeStyle='#3a4757';pvCtx.fillStyle='#9fb0c0';pvCtx.font='13px system-ui';
+    pvCtx.beginPath();pvCtx.moveTo(L,Tp);pvCtx.lineTo(L,H-B);pvCtx.lineTo(W-Rm,H-B);pvCtx.stroke();
+    pvCtx.fillText('V (L)',W-52,H-14); pvCtx.fillText('P (kPa)',8,20);
+    for(var g=1;g<=4;g++){
+      var v=vMax*g/4, pr=pMax*g/4;
+      pvCtx.fillText(fmt(v*1000),X(v)-8,H-B+18);
+      pvCtx.fillText(fmt(pr/1000),8,Y(pr)+4);
+      pvCtx.strokeStyle='#1e2833';pvCtx.beginPath();
+      pvCtx.moveTo(X(v),Tp);pvCtx.lineTo(X(v),H-B);
+      pvCtx.moveTo(L,Y(pr));pvCtx.lineTo(W-Rm,Y(pr));pvCtx.stroke();
+    }
+    // enclosed area fill
+    pvCtx.beginPath();
+    pts.forEach(function(q,i){ if(i===0)pvCtx.moveTo(X(q.V),Y(q.P));else pvCtx.lineTo(X(q.V),Y(q.P)); });
+    pvCtx.closePath();pvCtx.fillStyle='rgba(255,179,71,0.18)';pvCtx.fill();
+    // legs in distinct colors
+    var colors=['#ff7a7a','#ffb347','#4fc3f7','#7ee08a'];
+    c.legs.forEach(function(leg,li){
+      pvCtx.beginPath();
+      leg.pts.forEach(function(q,i){ if(i===0)pvCtx.moveTo(X(q.V),Y(q.P));else pvCtx.lineTo(X(q.V),Y(q.P)); });
+      pvCtx.strokeStyle=colors[li];pvCtx.lineWidth=2.5;pvCtx.stroke();
+    });
+    pvCtx.lineWidth=1;
+    c.states.forEach(function(s,i){
+      pvCtx.fillStyle='#e8eef4';pvCtx.beginPath();pvCtx.arc(X(s.V),Y(s.P),4,0,7);pvCtx.fill();
+      pvCtx.fillText(String(i+1),X(s.V)+7,Y(s.P)-6);
+    });
+    pvCtx.fillStyle='#fff';pvCtx.beginPath();pvCtx.arc(X(pt.V),Y(pt.P),6,0,7);pvCtx.fill();
+    pvCtx.strokeStyle='#ffb347';pvCtx.lineWidth=2;pvCtx.stroke();pvCtx.lineWidth=1;
+  }
+  if(pisCtx){
+    var W2=pis.width,H2=pis.height;
+    pisCtx.clearRect(0,0,W2,H2);
+    var cylX=90,cylW=180,top=30,bottom=H2-70;
+    var vMin=VMIN*0.8;
+    var frac=(pt.V-vMin)/(vMax-vMin);
+    var pistonY=bottom-(bottom-top)*Math.min(1,Math.max(0.06,frac));
+    // gas
+    pisCtx.fillStyle=tempColor(pt.T,p.th,p.tc);
+    pisCtx.globalAlpha=0.75;
+    pisCtx.fillRect(cylX,pistonY+14,cylW,bottom-pistonY-14);
+    pisCtx.globalAlpha=1;
+    // cylinder walls
+    pisCtx.strokeStyle='#8fa5b8';pisCtx.lineWidth=4;
+    pisCtx.beginPath();pisCtx.moveTo(cylX,top);pisCtx.lineTo(cylX,bottom);pisCtx.lineTo(cylX+cylW,bottom);pisCtx.lineTo(cylX+cylW,top);pisCtx.stroke();
+    pisCtx.lineWidth=1;
+    // piston + rod
+    pisCtx.fillStyle='#c8d4df';pisCtx.fillRect(cylX+2,pistonY,cylW-4,14);
+    pisCtx.fillRect(cylX+cylW/2-7,top-6,14,pistonY-top+6);
+    pisCtx.fillStyle='#9fb0c0';pisCtx.font='14px system-ui';
+    pisCtx.fillText('T = '+fmt(pt.T)+' K',cylX,bottom+26);
+    pisCtx.fillText('V = '+fmt(pt.V*1000,1)+' L',cylX,bottom+46);
+    // heat source indicator
+    var hot=(state.engine==='carnot'&&pt.leg===0)||(state.engine==='stirling'&&(pt.leg===0||pt.leg===1));
+    var cold=(state.engine==='carnot'&&pt.leg===2)||(state.engine==='stirling'&&(pt.leg===2||pt.leg===3));
+    if(hot){pisCtx.fillStyle='#ff7a7a';pisCtx.fillText('🔥 高溫源吸熱',cylX,top-12+6);}
+    else if(cold){pisCtx.fillStyle='#4fc3f7';pisCtx.fillText('❄ 低溫源放熱',cylX,top-6);}
+    else {pisCtx.fillStyle='#9fb0c0';pisCtx.fillText('絕熱（無熱交換）',cylX,top-6);}
+  }
+}
+
+function bind(id,key,parse){
+  var el=$(id); if(!el)return;
+  el.addEventListener('input',function(){ state[key]=parse?parse(el.value):+el.value; refresh(); });
+}
+bind('th','th');bind('tc','tc');bind('ratio','ratio');bind('moles','moles');bind('regen','regen');bind('speed','speed');
+function setEngine(e){
+  state.engine=e;
+  $('btnCarnot').setAttribute('aria-pressed',e==='carnot'?'true':'false');
+  $('btnStirling').setAttribute('aria-pressed',e==='stirling'?'true':'false');
+  refresh();
+}
+$('btnCarnot').addEventListener('click',function(){setEngine('carnot');});
+$('btnStirling').addEventListener('click',function(){setEngine('stirling');});
+$('btnPlay').addEventListener('click',function(){
+  state.playing=!state.playing;
+  this.textContent=state.playing?'⏸ 暫停':'▶ 播放';
+  this.setAttribute('aria-pressed',state.playing?'true':'false');
+});
+
+var last=0;
+function frame(ts){
+  if(state.playing){
+    var dt=last?Math.min(0.1,(ts-last)/1000):0;
+    state.phase=(state.phase+dt*0.12*state.speed)%1;
+    draw();
+  }
+  last=ts;
+  if(typeof requestAnimationFrame==='function')requestAnimationFrame(frame);
+}
+refresh();
+if(typeof requestAnimationFrame==='function')requestAnimationFrame(frame);
+
+window.__app={R:R,GAMMA:GAMMA,CV:CV,VMIN:VMIN,clampParams:clampParams,pressure:pressure,
+  buildCycle:buildCycle,pointAt:pointAt,state:state,setEngine:setEngine,refresh:refresh};
+})();
+</script>
+</body>
+</html>
